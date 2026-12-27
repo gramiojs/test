@@ -93,6 +93,7 @@ export class TelegramTestEnvironment {
 	) {
 		this.botUser = snapshot({
 			id: 999_999_999,
+			is_bot: true,
 			first_name: "Test Bot",
 			username: "test_bot",
 			can_join_groups: true,
@@ -108,9 +109,6 @@ export class TelegramTestEnvironment {
 			can_manage_bots: false,
 			supports_join_request_queries: false,
 			...bot.info,
-			// GramIO 0.15 exposes this as TelegramUser, whose `is_bot` field is
-			// typed as boolean. This environment always represents a bot.
-			is_bot: true,
 		});
 		bot.info ??= this.botUser;
 		this.restoreApi = interceptApi(
