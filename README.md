@@ -881,3 +881,14 @@ env.onApi("sendMessage", (params) => {
 env.offApi("sendMessage"); // reset specific method
 env.offApi();              // reset all overrides
 ```
+## Bot API 10.5
+
+`env.botUser` and `getMe` expose `TelegramBotFullInfo`, including all required boolean capabilities.
+`setMySettings` updates the capabilities returned by subsequent `getMe` calls; omitted settings
+are preserved, `false` disables a flag, and an empty inline placeholder restores the default.
+
+Widget defaults support `sendWidget`, `sendSharedWidget`, `editMessageWidgetData`,
+`editSharedWidgetData`, and `answerWidgetQuery`. Sent widgets participate in message/bubble
+tracking. Public data is shared; chat data stays local to each message.
+Inject incoming widget queries with `env.emitUpdate({ update_id: 0, widget_query: ... })`
+or `shared_widget_query`. External widgets not created in this environment still need an explicit mock.

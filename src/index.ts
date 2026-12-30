@@ -2,6 +2,7 @@ import type {
 	APIMethodParams,
 	APIMethodReturn,
 	APIMethods,
+	TelegramBotFullInfo,
 	TelegramChat,
 	TelegramInlineQueryResult,
 	TelegramMessage,
@@ -84,20 +85,31 @@ export class TelegramTestEnvironment {
 	private restoreApi: () => void;
 	private disposed = false;
 	private mockApi = new MockApi(this);
-	readonly botUser: TelegramUser;
+	readonly botUser: TelegramBotFullInfo;
 
 	constructor(
 		private bot: AnyBot,
 		private options: { throwOnError?: boolean } = {},
 	) {
-		this.botUser = snapshot(
-			bot.info ?? {
-				id: 999_999_999,
-				is_bot: true,
-				first_name: "Test Bot",
-				username: "test_bot",
-			},
-		);
+		this.botUser = snapshot({
+			id: 999_999_999,
+			first_name: "Test Bot",
+			username: "test_bot",
+			can_join_groups: true,
+			can_read_all_group_messages: false,
+			supports_guest_queries: false,
+			supports_inline_queries: false,
+			needs_inline_query_location: false,
+			can_connect_to_business: false,
+			has_main_web_app: false,
+			has_topics_enabled: false,
+			allows_users_to_create_topics: false,
+			has_topic_sidebar: false,
+			can_manage_bots: false,
+			supports_join_request_queries: false,
+			...bot.info,
+			is_bot: true,
+		});
 		bot.info ??= this.botUser;
 		this.restoreApi = interceptApi(
 			bot,

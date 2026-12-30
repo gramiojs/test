@@ -31,6 +31,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Default API responses (`src/mock-api.ts`)
 
+Bot API 10.5: `botUser` is `TelegramBotFullInfo`. `getMe` snapshots all required
+capability flags; `setMySettings` updates a validated whitelist, preserving omitted
+fields and explicit false values. Widget sends/edits are state-backed, sharing public
+data between messages while keeping chat data separate. Raw widget-query delivery
+uses `emitUpdate`; it does not invent external widget state.
+
 Preserve zero-configuration DX: implement a state-backed default whenever the environment has enough information; do not require test authors to mock ordinary bot interactions themselves. `onApi` is for overrides, failures, and unavailable external data, not routine setup. Built-ins include single/batch forward and copy (with album grouping), poll closure, live-location edits/stops, localized bot profile settings, chat menu buttons, and empty profile-photo reads. ID-only copy/batch responses still register full messages so bubble lookups work. Do not replace unimplemented non-boolean responses with a fabricated `true`.
 
 `MockApi` provides state-backed defaults for text/media/album/poll/invoice sends, text/caption/markup/media edits, deletion, chat/member/file reads, command registration, pin/unpin, and common acknowledgements. API replies validate target existence (unless same-chat `allow_sending_without_reply`) and thread consistency; cross-chat replies use `external_reply` without inheriting the source thread. Commands are stored per scope/language. Methods not modeled yet require `env.onApi(method, handler)` instead of returning `true`. Static and async dynamic mocks are supported. The adapter's access to GramIO's private hook store is isolated, shape-checked, and covered by lifecycle tests; there is no public transport injection in GramIO 0.14. Do not spread this compatibility access through the codebase. Mock result casts are boundaries between method-indexed Telegram API types and the runtime method dispatcher.

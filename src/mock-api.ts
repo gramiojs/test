@@ -5,6 +5,7 @@ import type {
 	TelegramInlineQueryResult,
 	TelegramMessage,
 	TelegramMessageOrigin,
+	TelegramWidget,
 } from "@gramio/types";
 import { apiError } from "./api.ts";
 import type { TelegramTestEnvironment } from "./index.ts";
@@ -58,12 +59,15 @@ export const sendMethods = new Set<keyof APIMethods>([
 	"forwardMessages",
 	"copyMessage",
 	"copyMessages",
+	"sendWidget",
+	"sendSharedWidget",
 ]);
 export function isSendMethod(method: keyof APIMethods) {
 	return sendMethods.has(method) || mediaMethods.has(method);
 }
 const booleanMethods = new Set([
 	"answerCallbackQuery",
+	"answerWidgetQuery",
 	"answerInlineQuery",
 	"answerPreCheckoutQuery",
 	"answerShippingQuery",
@@ -80,6 +84,7 @@ const booleanMethods = new Set([
 
 /** State-backed defaults. Unimplemented Telegram methods require an explicit mock. */
 export class MockApi {
+	private widgets = new Map<string, TelegramWidget>();
 	private ephemeralId = 0;
 	private commands = new Map<string, unknown>();
 	private settings = new Map<string, unknown>();
@@ -524,6 +529,48 @@ export class MockApi {
 			return true;
 		}
 		if (method === "getMe") return snapshot(this.env.botUser);
+		if (method === "setMySettings") {
+			// Only fields returned by getMe belong to BotFullInfo. Delivery-only
+			// settings (callback mode and inline feedback) are not response fields.
+			const fields = [
+				"supports_inline_queries",
+				"needs_inline_query_location",
+				"can_join_groups",
+				"can_read_all_group_messages",
+				"can_connect_to_business",
+				"can_manage_bots",
+				"supports_guest_queries",
+				"supports_join_request_queries",
+				"has_topics_enabled",
+				"allows_users_to_create_topics",
+				"has_topic_sidebar",
+			] as const;
+			// Validate the entire request before changing any observable state.
+			for (const key of fields) {
+				if (params[key] !== undefined && typeof params[key] !== "boolean")
+					throw apiError(400, `Bad Request: ${key} must be a boolean`);
+			}
+			if (
+				params.inline_query_placeholder !== undefined &&
+				typeof params.inline_query_placeholder !== "string"
+			)
+				throw apiError(
+					400,
+					"Bad Request: inline_query_placeholder must be a string",
+				);
+			for (const key of fields) {
+				const value = params[key];
+				if (typeof value === "boolean") this.env.botUser[key] = value;
+			}
+			if (params.inline_query_placeholder !== undefined) {
+				if (params.inline_query_placeholder === "")
+					delete this.env.botUser.inline_query_placeholder;
+				else
+					this.env.botUser.inline_query_placeholder =
+						params.inline_query_placeholder;
+			}
+			return true;
+		}
 		if (method === "getChat")
 			return {
 				...snapshot(
@@ -580,6 +627,89 @@ export class MockApi {
 						item.caption_entities as TelegramMessage["caption_entities"],
 				});
 			});
+		}
+		if (method === "sendWidget" || method === "sendSharedWidget") {
+			const shared =
+				method === "sendSharedWidget"
+					? this.widgets.get(String(params.widget_id))
+					: undefined;
+			if (method === "sendSharedWidget" && !shared)
+				return apiError(400, "Bad Request: shared widget not found");
+			if (method === "sendWidget" && typeof params.html !== "string")
+				return apiError(400, "Bad Request: widget html is required");
+			const widget: TelegramWidget = shared
+				? snapshot(shared)
+				: {
+						html: String(params.html),
+						...(params.is_shared ? { id: this.env.nextId("widget") } : {}),
+					};
+			for (const key of [
+				"width",
+				"height",
+				"public_data",
+				"chat_data",
+			] as const) {
+				const value = params[key];
+				if (key === "width" || key === "height") {
+					if (typeof value === "number") widget[key] = value;
+				} else if (typeof value === "string") widget[key] = value;
+			}
+			const result = this.outgoing(params, {
+				widget,
+				...(params.caption !== undefined
+					? {
+							caption: String(params.caption),
+							caption_entities:
+								params.caption_entities as TelegramMessage["caption_entities"],
+						}
+					: {}),
+			});
+			if (widget.id) {
+				const publicWidget = snapshot(widget);
+				delete publicWidget.chat_data;
+				this.widgets.set(widget.id, publicWidget);
+			}
+			return result;
+		}
+		if (method === "editSharedWidgetData") {
+			const widget = this.widgets.get(String(params.widget_id));
+			if (!widget) return apiError(400, "Bad Request: shared widget not found");
+			if (typeof params.public_data !== "string")
+				return apiError(400, "Bad Request: public_data is required");
+			widget.public_data = params.public_data;
+			for (const chat of this.env.chats)
+				for (const message of chat.messages)
+					if (message.payload.widget && message.payload.widget.id === widget.id)
+						message.payload.widget.public_data = params.public_data;
+			return true;
+		}
+		if (method === "editMessageWidgetData") {
+			const message = params.inline_message_id
+				? this.env.inlineMessage(String(params.inline_message_id))
+				: this.env.message(Number(params.chat_id), Number(params.message_id));
+			if (!message?.payload.widget)
+				return apiError(400, "Bad Request: widget message not found");
+			if (message.payload.from?.id !== this.env.botUser.id)
+				return apiError(400, "Bad Request: message can't be edited by the bot");
+			for (const key of ["public_data", "chat_data"] as const)
+				if (params[key] !== undefined && typeof params[key] !== "string")
+					return apiError(400, `Bad Request: ${key} must be a string`);
+			// Presence was checked above; retain a non-optional typed value.
+			const widget = snapshot(message.payload.widget);
+			for (const key of ["public_data", "chat_data"] as const) {
+				const value = params[key];
+				if (typeof value === "string") widget[key] = value;
+			}
+			message.payload.widget = widget;
+			if (widget.id && typeof params.public_data === "string") {
+				const shared = this.widgets.get(widget.id);
+				if (shared) shared.public_data = params.public_data;
+				for (const chat of this.env.chats)
+					for (const sibling of chat.messages)
+						if (sibling.payload.widget?.id === widget.id)
+							sibling.payload.widget.public_data = params.public_data;
+			}
+			return true;
 		}
 		if (
 			method === "sendMessage" ||
